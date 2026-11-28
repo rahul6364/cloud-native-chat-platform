@@ -113,6 +113,28 @@ backend:
   pdb:
     enabled: true
     minAvailable: 1
+  # Argo Rollouts canary (replaces the backend Deployment when enabled).
+  rollout:
+    enabled: false
+    progressDeadlineSeconds: 600
+    abortScaleDownDelaySeconds: 30
+    maxSurge: 1
+    maxUnavailable: 0
+    stickiness:
+      enabled: true
+      durationSeconds: 3600
+    # Prometheus the inline analysis queries (must be reachable from the cluster).
+    prometheusAddress: http://monitoring-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
+    # Canary steps: setWeight (percent), pause (seconds) and `analysis: {}` (an
+    # inline analysis step referencing the backend-canary-health AnalysisTemplate).
+    steps:
+      - setWeight: 10
+      - pause: 60
+      - analysis: {}
+      - setWeight: 30
+      - pause: 60
+      - setWeight: 60
+      - pause: 60
 mongodb:
   replicas: 1
   image:
@@ -204,3 +226,8 @@ redis:
     limits:
       cpu: 200m
       memory: 128Mi
+
+# EKS-specific rendering switches (used by values-eks.yaml)
+eks:
+  # Adds the elbv2 pod-readiness-gate label to the chat-app Namespace.
+  podReadinessGate: false

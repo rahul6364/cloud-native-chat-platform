@@ -1,0 +1,20 @@
+{{- if .Values.backend.rollout.enabled }}
+# Canary-side Service. The Argo Rollouts controller swaps its selector between
+# the canary and stable ReplicaSets during traffic-weighted updates. The
+# stable Service (name: backend) keeps the app label and the named http port
+# so the ServiceMonitor continues to match it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-canary
+  namespace: {{ include "chat-app.namespace" . }}
+spec:
+  type: {{ .Values.backend.service.type }}
+  selector:
+    app: backend
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ .Values.backend.service.port }}
+      targetPort: {{ .Values.backend.service.targetPort }}
+{{- end }}

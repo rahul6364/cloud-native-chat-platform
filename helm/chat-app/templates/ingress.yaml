@@ -22,14 +22,24 @@ spec:
               service:
                 name: backend
                 port:
+                  {{- if .Values.backend.rollout.enabled }}
+                  # Rollouts ALB traffic routing: the controller rewrites this
+                  # action annotation per traffic weight (see alb docs).
+                  name: use-annotation
+                  {{- else }}
                   number: {{ .Values.backend.service.port }}
+                  {{- end }}
           - path: {{ .Values.ingress.paths.socket }}
             pathType: Prefix
             backend:
               service:
                 name: backend
                 port:
+                  {{- if .Values.backend.rollout.enabled }}
+                  name: use-annotation
+                  {{- else }}
                   number: {{ .Values.backend.service.port }}
+                  {{- end }}
           - path: {{ .Values.ingress.paths.root }}
             pathType: Prefix
             backend:

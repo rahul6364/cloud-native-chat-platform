@@ -1,0 +1,48 @@
+{{- if .Values.backend.rollout.enabled }}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: backend-canary-health
+  namespace: {{ include "chat-app.namespace" . }}
+spec:
+  args:
+    # pod-template-hash of the canary ReplicaSet, injected by the inline
+    # analysis step (valueFrom.podTemplateHashValue: Latest).
+    - name: latest-hash
+  metrics:
+    # Share of 5xx responses on app routes (health/metrics excluded).
+    # `or vector(0)` guards no-data; an empty result also passes.
+    - name: error-rate
+      interval: 30s
+      count: 3
+      failureLimit: 1
+      successCondition: len(result) == 0 || result[0] < 0.05
+      provider:
+        prometheus:
+          address: {{ .Values.backend.rollout.prometheusAddress | quote }}
+          query: |
+            (
+              sum(rate(chatapp_http_requests_total{pod=~"backend-{{ "{{" }}args.latest-hash}}-.*",status_code=~"5..",route!~"/health|/metrics"}[1m]))
+              or vector(0)
+            )
+            /
+            (
+              sum(rate(chatapp_http_requests_total{pod=~"backend-{{ "{{" }}args.latest-hash}}-.*",route!~"/health|/metrics"}[1m]))
+              or vector(0)
+            )
+    # p95 latency in seconds for the same canary pods. Histogram with no
+    # observations returns no series -> guarded by `or vector(0)` (0 s < 1 s).
+    - name: p95-latency
+      interval: 30s
+      count: 3
+      failureLimit: 1
+      successCondition: len(result) == 0 || result[0] < 1.0
+      provider:
+        prometheus:
+          address: {{ .Values.backend.rollout.prometheusAddress | quote }}
+          query: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(chatapp_http_request_duration_seconds_bucket{pod=~"backend-{{ "{{" }}args.latest-hash}}-.*"}[1m]))
+            ) or vector(0)
+{{- end }}

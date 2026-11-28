@@ -6,8 +6,8 @@ metadata:
   namespace: {{ include "chat-app.namespace" . }}
 spec:
   scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
+    apiVersion: {{ if .Values.backend.rollout.enabled }}argoproj.io/v1alpha1{{ else }}apps/v1{{ end }}
+    kind: {{ if .Values.backend.rollout.enabled }}Rollout{{ else }}Deployment{{ end }}
     name: backend
   minReplicas: {{ .Values.backend.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.backend.autoscaling.maxReplicas }}
