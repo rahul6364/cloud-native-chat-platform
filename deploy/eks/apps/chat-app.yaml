@@ -3,11 +3,15 @@ kind: Application
 metadata:
   name: chat-app
   namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
     repoURL: https://github.com/rahul6364/cloud-native-chat-platform.git
-    targetRevision: main
+    targetRevision: eks
     path: helm/chat-app
     helm:
       valueFiles:
@@ -20,3 +24,12 @@ spec:
     automated:
       prune: true
       selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+  # The backend HPA scales the Rollout; ignore its desired-replica drift.
+  ignoreDifferences:
+    - group: argoproj.io
+      kind: Rollout
+      jsonPointers:
+        - /spec/replicas
