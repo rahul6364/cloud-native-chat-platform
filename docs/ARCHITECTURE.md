@@ -15,8 +15,24 @@
 
 ## Target EKS Architecture
 
-- **Cluster & Storage:** Amazon EKS with EBS CSI driver (`gp3` `StorageClass`, `reclaimPolicy: Delete`).
-- **Ingress:** AWS Load Balancer Controller (`ingressClassName: alb`, `internet-facing`, `target-type: ip`, `idle_timeout.timeout_seconds=3600`), with per-service healthcheck annotations (`/` on frontend, `/health` on backend).
-- **Networking:** `NetworkPolicy` enabled with `albCidr` matching the Terraform VPC CIDR.
-- **Secrets & Images:** ExternalSecrets Operator replacing SealedSecrets; container images pulled from Amazon ECR.
-- **Scaling & Availability:** HPA (2–5 replicas at 70% CPU) and PodDisruptionBudgets enabled for `frontend` and `backend`.
+### Platform (Terraform, four stacks)
+
+- **bootstrap** — S3 state bucket (versioned, TLS-only, public access blocked, `prevent_destroy`).
+- **persistent** — ECR repos (IMMUTABLE tags, scan-on-push, keep-15 lifecycle), GitHub OIDC provider + `chatapp-github-ci` role (branch-scoped `sub` claims), monthly cost budget.
+- **cluster** — VPC (10.0.0.0/16, 2 AZs, public/private /24s, single NAT, S3 gateway endpoint) and the EKS cluster: Kubernetes 1.37, `authentication_mode: API` with access entries, public endpoint restricted to `public_access_cidrs`, control-plane logging (api/audit/authenticator, 7-day CloudWatch retention), KMS envelope encryption for Secrets (rotation on), managed add-ons (`eks-pod-identity-agent`, `vpc-cni` with `enableNetworkPolicy=true`, coredns, kube-proxy, aws-ebs-csi-driver via Pod Identity), and a `system` managed node group (t3.large, ON_DEMAND, 2–3 replicas, 30Gi encrypted gp3, IMDSv2 hop limit 1).
+- **platform** — in-cluster: AWS Load Balancer Controller (Pod Identity), gp3 default StorageClass (gp2 annotation removed), Argo CD (ClusterIP) with the app-of-apps root Application, and the External Secrets Pod Identity role (`secretsmanager:GetSecretValue`/`DescribeSecret` on `secret:chatapp/*` only).
+
+### Delivery and rollout (branch `eks`)
+
+1. Push → CI builds, scans (fail on CRITICAL), SBOMs, signs by digest (keyless cosign) and pushes SHA-tagged images to ECR.
+2. `update_eks_helm_eks` rewrites only the four image lines in `helm/chat-app/values-eks.yaml` and pushes the `chore(eks)` bump commit.
+3. ArgoCD app-of-apps syncs child Applications in waves: 0 external-secrets/metrics-server/argo-rollouts → 1 monitoring-stack/loki/alloy → 2 prometheus-rules/dashboards → 3 chat-app.
+4. The backend ships as an Argo **Rollout** (canary): 10% → 60s pause → inline Prometheus analysis (error-rate < 5%, p95 < 1s on canary pods) → 30% → 60% → 60s → full promotion, with ALB traffic routing (`stickinessConfig` 1h), `progressDeadlineSeconds: 600` and `abortScaleDownDelaySeconds: 30`.
+
+### Secrets flow
+
+`scripts/seed-aws-secrets.sh` seeds AWS Secrets Manager (`chatapp/backend`, `chatapp/mongodb`, `chatapp/grafana`). A Pod Identity role scoped to `secret:chatapp/*` lets the External Secrets Operator reconcile `backend-secrets` and `mongodb-credentials` (chat-app namespace) and `grafana-admin-credentials` (monitoring namespace). No secret material lives in git.
+
+### Observability
+
+kube-prometheus-stack (Prometheus 3d retention on 5Gi gp3, Grafana ClusterIP with ExternalSecret-provided admin credentials, Loki datasource), Loki (single binary, 5Gi gp3, 72h retention) and Alloy (per-container log tailing, self-logs excluded) are deployed as child Applications; `PrometheusRule` resources carry SLO burn-rate alerts (99.5% availability, 14.4x/6x multi-window) and rollout health alerts.
