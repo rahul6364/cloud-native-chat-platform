@@ -24,3 +24,15 @@ variable "az_count" {
   type        = number
   default     = 2
 }
+
+variable "public_access_cidrs" {
+  description = "CIDRs allowed to reach the EKS public API endpoint."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
+
+variable "admin_principal_arns" {
+  description = "IAM principal ARNs that receive AmazonEKSClusterAdminPolicy access entries on the cluster."
+  type        = list(string)
+  default     = []
+}
