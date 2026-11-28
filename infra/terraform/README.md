@@ -81,8 +81,11 @@ After `persistent` applies, set these GitHub repository settings:
 - Variable `AWS_ROLE_ARN` = `github_ci_role_arn` output
 - Variable `AWS_REGION` = `ap-south-1`
 - The workflow `ecr_push` job assumes `chatapp-github-ci` via OIDC and only
-  runs on `main`; its trust policy currently allows only the `eks` and `main`
-  branches of `rahul6364/cloud-native-chat-platform`.
+  runs on `main`. The trust policy allows one `sub` claim per entry in
+  `github_branches` (default `eks`, `main`) of `github_repository` (default
+  `rahul6364/cloud-native-chat-platform`): a single StringEquals condition
+  lists every allowed `repo:<repo>:ref:refs/heads/<branch>` value, so any of
+  those branches can assume the role and nothing else can.
 
 ## TEARDOWN
 

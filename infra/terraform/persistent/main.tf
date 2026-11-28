@@ -4,6 +4,12 @@ locals {
   repos = ["chatapp-backend", "chatapp-frontend"]
 
   oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : var.github_oidc_provider_arn
+
+  # One sub claim per allowed branch:
+  #   repo:<github_repository>:ref:refs/heads/<branch>
+  github_ci_subs = [
+    for branch in var.github_branches : "repo:${var.github_repository}:ref:refs/heads/${branch}"
+  ]
 }
 
 # ECR repositories for the two app images. IMMUTABLE tags: a pushed tag can
@@ -67,6 +73,10 @@ resource "aws_iam_openid_connect_provider" "github" {
   ]
 }
 
+# Intended behaviour: chatapp-github-ci may only be assumed via GitHub OIDC,
+# with a token whose audience is sts.amazonaws.com AND whose subject is one of
+# the allowed repo/branch refs in local.github_ci_subs (OR within the single
+# sub condition). Any other repo, branch, ref type or audience is denied.
 data "aws_iam_policy_document" "github_ci_trust" {
   statement {
     sid     = "GitHubCIAssumeRole"
@@ -83,16 +93,15 @@ data "aws_iam_policy_document" "github_ci_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # One condition block per allowed branch; blocks are ANDed together with
-    # the aud condition above.
-    dynamic "condition" {
-      for_each = var.github_branches
-
-      content {
-        test     = "StringEquals"
-        variable = "token.actions.githubusercontent.com:sub"
-        values   = [condition.value]
-      }
+    # Single StringEquals condition on the sub claim with a list of values:
+    # values inside ONE condition block are OR, separate condition blocks are
+    # AND. Listing every allowed sub here means a token from ANY of the allowed
+    # branches can assume the role, and a token matching every value is not
+    # required.
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = local.github_ci_subs
     }
   }
 }

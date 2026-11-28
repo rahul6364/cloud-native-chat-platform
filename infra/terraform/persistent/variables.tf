@@ -16,13 +16,28 @@ variable "github_oidc_provider_arn" {
   default     = ""
 }
 
+variable "github_repository" {
+  description = "GitHub repository whose OIDC tokens may assume the CI role, as owner/name."
+  type        = string
+  default     = "rahul6364/cloud-native-chat-platform"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be \"owner/name\" (letters, digits, dots, underscores, hyphens)."
+  }
+}
+
 variable "github_branches" {
-  description = "GitHub ref claims allowed to assume the CI role (repo rahul6364/cloud-native-chat-platform)."
+  description = "Branches of github_repository whose OIDC tokens may assume the CI role."
   type        = list(string)
-  default = [
-    "repo:rahul6364/cloud-native-chat-platform:ref:refs/heads/eks",
-    "repo:rahul6364/cloud-native-chat-platform:ref:refs/heads/main",
-  ]
+  default     = ["eks", "main"]
+
+  validation {
+    # No wildcards: each branch is compiled into an exact sub claim
+    # repo:<repo>:ref:refs/heads/<branch>.
+    condition     = alltrue([for b in var.github_branches : can(regex("^[A-Za-z0-9._/-]+$", b))])
+    error_message = "Each branch name must match ^[A-Za-z0-9._/-]+$ (no wildcards)."
+  }
 }
 
 variable "budget_limit_usd" {
