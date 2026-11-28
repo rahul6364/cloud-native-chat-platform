@@ -4,6 +4,11 @@ networkPolicy:
   albCidr: "10.0.0.0/16"
   monitoringNamespace: monitoring
 
+eks:
+  # elbv2 pod-readiness gate on the chat-app Namespace: ALB targets stay
+  # Pending until the pod is actually ready, so no traffic hits cold pods.
+  podReadinessGate: true
+
 ingress:
   enabled: true
   className: alb
@@ -15,27 +20,36 @@ ingress:
     alb.ingress.kubernetes.io/healthcheck-path: /
     alb.ingress.kubernetes.io/success-codes: 200-399
     alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=3600
+    # Shared ALB group: a second ingress (e.g. argocd) can reuse the same ALB.
+    alb.ingress.kubernetes.io/group.name: chatapp-public
   host: ""
   paths:
     api: /api
     socket: /socket.io
     root: /
 
-# ExternalSecrets will replace
+# Secrets come from AWS Secrets Manager via External Secrets Operator.
+externalSecrets:
+  enabled: true
+  storeName: aws-secrets-manager
+  awsRegion: ap-south-1
+  refreshInterval: 1h
+
+# Kept disabled here: secrets are provisioned by ExternalSecrets (see above).
 sealedSecret:
   enabled: false
   name: backend-secrets
 mongodbSealedSecret:
   enabled: false
   name: mongodb-credentials
-  encryptedData:
-    username: ''
-    password: ''
 
 mongodb:
   persistence:
     enabled: true
     size: 1Gi
+    # Kept explicit: safer than relying on the cluster default class (gp3 is
+    # made default by the platform stack, but an explicit class removes
+    # ordering risk at first PVC creation).
     storageClassName: gp3
   resources:
     requests:
@@ -85,3 +99,18 @@ backend:
     targetCPUUtilizationPercentage: 70
   pdb:
     enabled: true
+  # Argo Rollouts canary with ALB traffic routing.
+  rollout:
+    enabled: true
+    progressDeadlineSeconds: 600
+    abortScaleDownDelaySeconds: 30
+    maxSurge: 1
+    maxUnavailable: 0
+    stickiness:
+      enabled: true
+      # Target group stickiness: keeps users pinned to one target across the
+      # 1-hour canary window.
+      durationSeconds: 3600
+    # Prometheus in the monitoring namespace (installed by the monitoring
+    # stack child app) queries the canary pods during analysis.
+    prometheusAddress: http://monitoring-stack-kube-prom-prometheus.monitoring.svc.cluster.local:9090
