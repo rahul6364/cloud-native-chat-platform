@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - restore-kind-gitops
+      - eks
     tags:
       - "v*.*.*"
     paths-ignore:
@@ -430,3 +431,163 @@ jobs:
           git add helm/chat-app/values-eks.yaml
           git commit -m "chore(eks): update image tags [skip ci]"
           git push origin main
+  # EKS flow: docker_build produces image tars (works on any branch), this job
+  # pushes them to ECR, scans, signs by digest and emits an SBOM.
+  # TODO(cutover): docker_push and update_kind_helm (Docker Hub + Kind) are
+  # removed once the EKS cluster is the only target.
+  eks_ecr_push:
+    name: EKS - Push to ECR, scan, SBOM, sign
+    runs-on: ubuntu-latest
+    needs: [docker_meta, docker_build]
+    if: ${{ github.ref == 'refs/heads/eks' }}
+    permissions:
+      contents: read
+      id-token: write      # OIDC for AWS and keyless cosign signing
+      security-events: write
+    outputs:
+      registry: ${{ steps.login-ecr.outputs.registry }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3 # v6.0.0
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5.1.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4625ce35226a7557230889aae2f52eb50ec3dcda # v2.0.1
+
+      - name: Download built images
+        uses: actions/download-artifact@v4
+        with:
+          name: built-images-${{ needs.docker_meta.outputs.short_sha }}
+          path: /tmp/images
+
+      - name: Load images
+        run: |
+          docker load -i /tmp/images/backend-image.tar
+          docker load -i /tmp/images/frontend-image.tar
+
+      - name: Scan backend (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          severity: CRITICAL
+          exit-code: "1"
+
+      - name: Scan frontend (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.FRONTEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          severity: CRITICAL
+          exit-code: "1"
+
+      - name: Scan backend (SARIF)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          format: sarif
+          output: trivy-backend.sarif
+
+      - name: Scan frontend (SARIF)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.FRONTEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          format: sarif
+          output: trivy-frontend.sarif
+
+      - name: Upload Trivy SARIF (backend)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-backend.sarif
+          category: trivy-eks-backend
+
+      - name: Upload Trivy SARIF (frontend)
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-frontend.sarif
+          category: trivy-eks-frontend
+
+      - name: Generate backend SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          format: cyclonedx
+          output: sbom-backend.json
+
+      - name: Generate frontend SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.FRONTEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
+          format: cyclonedx
+          output: sbom-frontend.json
+
+      - name: Upload SBOMs as build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sboms-${{ needs.docker_meta.outputs.short_sha }}
+          path: |
+            sbom-backend.json
+            sbom-frontend.json
+
+      - name: Tag and push images (SHA tags only, never latest)
+        id: push
+        run: |
+          set -euo pipefail
+          for app in backend frontend; do
+            local_tag="$IMAGE_NAMESPACE/full-stack-chatapp-$app:$SHORT_SHA"
+            ecr_repo="$ECR_REGISTRY/chatapp-$app"
+            docker tag "$local_tag" "$ecr_repo:$SHORT_SHA"
+            docker push "$ecr_repo:$SHORT_SHA"
+            digest=$(docker push "$ecr_repo:$SHORT_SHA" 2>&1 | grep -o 'sha256:[a-f0-9]*' | tail -1)
+            echo "digest_$app=$ecr_repo@$digest" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
+
+      - name: Sign images by digest (keyless)
+        run: |
+          cosign sign --yes "${{ steps.push.outputs.digest_backend }}"
+          cosign sign --yes "${{ steps.push.outputs.digest_frontend }}"
+
+  # Rewrites ONLY frontend/backend image repository and tag lines in
+  # helm/chat-app/values-eks.yaml (see scripts/bump-eks-images.py) so ArgoCD
+  # deploys the newly signed images.
+  update_eks_helm_eks:
+    name: Update EKS Helm Images (eks branch)
+    runs-on: ubuntu-latest
+    needs: [docker_meta, eks_ecr_push]
+    if: ${{ github.ref == 'refs/heads/eks' && needs.eks_ecr_push.result == 'success' }}
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout eks
+        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          ref: eks
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rewrite image repository and tag
+        env:
+          ECR_REGISTRY: ${{ needs.eks_ecr_push.outputs.registry }}
+          SHORT_SHA: ${{ needs.docker_meta.outputs.short_sha }}
+        run: |
+          python3 scripts/bump-eks-images.py helm/chat-app/values-eks.yaml "$ECR_REGISTRY" "$SHORT_SHA"
+
+      - name: Commit changes
+        run: |
+          if git diff --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add helm/chat-app/values-eks.yaml
+          git commit -m "chore(eks): update image tags [skip ci]"
+          git push origin eks
