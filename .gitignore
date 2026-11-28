@@ -36,5 +36,11 @@ ec2-sealed-secrets.pem
 
 # Terraform
 *.tfstate
+*.tfstate.*
 .terraform/
+backend.hcl
 *.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
