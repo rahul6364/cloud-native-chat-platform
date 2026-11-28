@@ -1,0 +1,64 @@
+name: Terraform CI
+
+# Validation only: fmt, init (no backend), validate, tflint and checkov.
+# TODO(plan): a plan job is added when a read-only plan role exists - there
+# are no AWS credentials in CI today and none may be added.
+
+on:
+  pull_request:
+    paths:
+      - "infra/**"
+  push:
+    branches:
+      - eks
+    paths:
+      - "infra/**"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  terraform_validate:
+    name: Terraform validate (${{ matrix.stack }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [bootstrap, persistent, cluster, platform]
+    defaults:
+      run:
+        working-directory: infra/terraform/${{ matrix.stack }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3  # v6.0.0
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd  # v3.1.2
+        with:
+          terraform_version: 1.17.2
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive .
+
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337  # v6.3.2
+        with:
+          tflint_version: latest
+
+      - name: TFLint
+        run: |
+          tflint --init
+          tflint --format compact
+
+      - name: Setup Checkov
+        run: pipx install checkov
+
+      - name: Checkov
+        run: checkov -d . --framework terraform --compact
