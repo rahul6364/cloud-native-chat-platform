@@ -231,3 +231,21 @@ redis:
 eks:
   # Adds the elbv2 pod-readiness-gate label to the chat-app Namespace.
   podReadinessGate: false
+
+# External Secrets Operator (replaces the SealedSecret templates when enabled).
+externalSecrets:
+  enabled: false
+  # ClusterSecretStore name (template below).
+  storeName: aws-secrets-manager
+  # Region of the AWS Secrets Manager secrets (Pod Identity supplies creds).
+  awsRegion: ap-south-1
+  refreshInterval: 1h
+  backend:
+    remoteKey: chatapp/backend
+  mongodb:
+    remoteKey: chatapp/mongodb
+    database: chatApp
+  grafana:
+    # Admin credentials for the kube-prometheus-stack Grafana (monitoring ns).
+    remoteKey: chatapp/grafana
+    namespace: monitoring
