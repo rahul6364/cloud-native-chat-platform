@@ -1,0 +1,3 @@
+# Copy to backend.hcl (never committed) and replace <ACCOUNT_ID> with your
+# AWS account ID, which stack 1 prints when applied.
+bucket = "chatapp-tfstate-<ACCOUNT_ID>-ap-south-1"
