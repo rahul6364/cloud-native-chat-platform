@@ -1,0 +1,71 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chatapp-slo-burn-rate
+  namespace: monitoring
+  labels:
+    release: monitoring-stack
+spec:
+  groups:
+    - name: chatapp-slo-recording
+      interval: 30s
+      rules:
+        # SLO: 99.5% availability over the 5xx ratio of chatapp_http_requests_total
+        # on app routes (/health and /metrics excluded). Error budget = 0.005
+        # (1 - 0.995). Multi-window multi-burn-rate per the Google SRE workbook:
+        # fast burn 14.4x (5m + 1h), slow burn 6x (30m + 6h).
+        - record: chatapp:slo_errors:ratio_rate1m
+          expr: |
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[1m]))
+            /
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[1m]))
+        - record: chatapp:slo_errors:ratio_rate5m
+          expr: |
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[5m]))
+            /
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[5m]))
+        - record: chatapp:slo_errors:ratio_rate30m
+          expr: |
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[30m]))
+            /
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[30m]))
+        - record: chatapp:slo_errors:ratio_rate6h
+          expr: |
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[6h]))
+            /
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[6h]))
+        - record: chatapp:slo_errors:burn_rate1m
+          expr: chatapp:slo_errors:ratio_rate1m / 0.005
+        - record: chatapp:slo_errors:burn_rate5m
+          expr: chatapp:slo_errors:ratio_rate5m / 0.005
+        - record: chatapp:slo_errors:burn_rate30m
+          expr: chatapp:slo_errors:ratio_rate30m / 0.005
+        - record: chatapp:slo_errors:burn_rate6h
+          expr: chatapp:slo_errors:ratio_rate6h / 0.005
+    - name: chatapp-slo-alerts
+      rules:
+        # Fast burn: paging alert. Both windows must burn > 14.4x together so a
+        # brief 5m spike without a 1h burn does not page.
+        - alert: BackendSLOErrorBudgetBurnFast
+          expr: chatapp:slo_errors:burn_rate1m > 14.4 and chatapp:slo_errors:burn_rate5m > 14.4
+          for: 2m
+          labels:
+            severity: critical
+            slo: chatapp-availability
+          annotations:
+            summary: Backend is burning the availability error budget fast (14.4x)
+            description: >-
+              5xx error ratio over the last 1h and 5m exceeds 14.4x the budget
+              (0.005). At this rate the 30-day error budget is exhausted in ~2 days.
+        # Slow burn: ticket alert.
+        - alert: BackendSLOErrorBudgetBurnSlow
+          expr: chatapp:slo_errors:burn_rate6h > 6 and chatapp:slo_errors:burn_rate30m > 6
+          for: 15m
+          labels:
+            severity: warning
+            slo: chatapp-availability
+          annotations:
+            summary: Backend is burning the availability error budget slowly (6x)
+            description: >-
+              5xx error ratio over the last 6h and 30m exceeds 6x the budget
+              (0.005). At this rate the 30-day error budget is exhausted in ~5 days.

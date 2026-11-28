@@ -1,0 +1,77 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: chatapp-health-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring-stack
+spec:
+  groups:
+    - name: chatapp-health-alerts
+      rules:
+        # p95 latency of backend requests above 1 second for 10 minutes.
+        - alert: BackendHighLatencyP95
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le) (rate(chatapp_http_request_duration_seconds_bucket{namespace="chat-app",pod=~"backend-.*"}[10m]))
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Backend p95 latency above 1s for 10 minutes
+        # Repeated backend container restarts within 30 minutes.
+        - alert: BackendPodRestarts
+          expr: increase(kube_pod_container_status_restarts_total{namespace="chat-app",pod=~"backend-.*",container="backend"}[30m]) > 2
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: Backend pods restarted more than twice in 30 minutes
+        # No backend endpoint reachable by Prometheus (all targets down).
+        - alert: BackendDown
+          expr: up{job="backend",namespace="chat-app"} == 0 or absent(up{job="backend",namespace="chat-app"})
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: Backend scrape target down or missing
+        # MongoDB StatefulSet has no ready replicas (kube-state-metrics).
+        - alert: MongoDown
+          expr: kube_statefulset_status_replicas_ready{namespace="chat-app",statefulset="mongodb"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: MongoDB StatefulSet has no ready replicas
+        # Argo Rollouts phase metric — label values verified from the
+        # controller source (controller/metrics/rollouts.go): RolloutAbort =
+        # "Abort" (manual/analysis abort), RolloutTimeout = "Timeout"
+        # (progress deadline exceeded, i.e. the Degraded condition).
+        - alert: RolloutAborted
+          expr: rollout_phase{namespace="chat-app",name="backend",phase="Abort"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Backend rollout was aborted and has not recovered for 5m
+        - alert: RolloutDegraded
+          expr: rollout_phase{namespace="chat-app",name="backend",phase="Timeout"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Backend rollout exceeded its progress deadline (degraded)
+        # PVCs nearly full (below 15% free): MongoDB data and Loki storage.
+        - alert: PVCNearlyFull
+          expr: |
+            kubelet_volume_stats_available_bytes{namespace=~"chat-app|monitoring",persistentvolumeclaim=~"mongo-data-.*|storage-loki-.*"}
+            /
+            kubelet_volume_stats_capacity_bytes{namespace=~"chat-app|monitoring",persistentvolumeclaim=~"mongo-data-.*|storage-loki-.*"}
+            < 0.15
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Persistent volume claim has less than 15% free space
