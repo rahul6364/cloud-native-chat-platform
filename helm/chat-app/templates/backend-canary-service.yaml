@@ -1,15 +1,20 @@
 {{- if .Values.backend.rollout.enabled }}
 # Canary-side Service. The Argo Rollouts controller swaps its selector between
-# the canary and stable ReplicaSets during traffic-weighted updates. The
-# stable Service (name: backend) keeps the app label and the named http port
-# so the ServiceMonitor continues to match it.
+# the canary and stable ReplicaSets during traffic-weighted updates. It
+# renders the SAME backend.service.annotations as the stable Service (e.g.
+# alb.ingress.kubernetes.io/healthcheck-path) so the ALB target group for the
+# canary health-checks the same path - without it the canary target group
+# defaults to / and the pods would never become healthy.
 apiVersion: v1
 kind: Service
 metadata:
   name: backend-canary
   namespace: {{ include "chat-app.namespace" . }}
+  {{- with .Values.backend.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
-  type: {{ .Values.backend.service.type }}
   selector:
     app: backend
   ports:
