@@ -166,3 +166,5 @@ Stop the clock: destroy `cluster` and `platform` when done for the day.
 | **gp3 as default StorageClass, gp2 annotation removed** | Cheaper and faster than gp2; single default class avoids PVC scheduling ambiguity |
 | **Argo CD ClusterIP only (no ingress)** | UI access is per-session via port-forward; one less public surface to protect |
 | **S3 state bucket: versioning + TLS-only + public access blocked** | State files can contain secret material in older formats; versioning allows recovery, TLS-only blocks interception |
+
+> Terraform CI (`.github/workflows/terraform-ci.yml`) runs fmt, validate, tflint and Checkov only. It holds no AWS credentials and never plans or applies; all applies run locally.
