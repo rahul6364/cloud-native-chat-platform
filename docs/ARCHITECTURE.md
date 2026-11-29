@@ -26,12 +26,12 @@
 
 1. Push → CI builds, scans (fail on CRITICAL), SBOMs, signs by digest (keyless cosign) and pushes SHA-tagged images to ECR.
 2. `update_eks_helm_eks` rewrites only the four image lines in `helm/chat-app/values-eks.yaml` and pushes the `chore(eks)` bump commit.
-3. ArgoCD app-of-apps syncs child Applications in waves: 0 external-secrets/metrics-server/argo-rollouts → 1 monitoring-stack/loki/alloy → 2 prometheus-rules/dashboards → 3 chat-app.
+3. ArgoCD app-of-apps syncs child Applications in waves: 0 external-secrets/metrics-server/argo-rollouts → 1 secret-store (ClusterSecretStore + grafana-admin-credentials ExternalSecret) → 2 monitoring-stack/loki/alloy → 3 prometheus-rules/dashboards → 4 chat-app.
 4. The backend ships as an Argo **Rollout** (canary): 10% → 60s pause → inline Prometheus analysis (error-rate < 5%, p95 < 1s on canary pods) → 30% → 60% → 60s → full promotion, with ALB traffic routing (`stickinessConfig` 1h), `progressDeadlineSeconds: 600` and `abortScaleDownDelaySeconds: 30`.
 
 ### Secrets flow
 
-`scripts/seed-aws-secrets.sh` seeds AWS Secrets Manager (`chatapp/backend`, `chatapp/mongodb`, `chatapp/grafana`). A Pod Identity role scoped to `secret:chatapp/*` lets the External Secrets Operator reconcile `backend-secrets` and `mongodb-credentials` (chat-app namespace) and `grafana-admin-credentials` (monitoring namespace). No secret material lives in git.
+`scripts/seed-aws-secrets.sh` seeds AWS Secrets Manager (`chatapp/backend`, `chatapp/mongodb`, `chatapp/grafana`). A Pod Identity role scoped to `secret:chatapp/*` lets the External Secrets Operator reconcile `backend-secrets` and `mongodb-credentials` (chat-app namespace) and `grafana-admin-credentials` (monitoring namespace). The ClusterSecretStore and the Grafana ExternalSecret are provisioned ahead of the monitoring stack by the dedicated `secret-store` ArgoCD Application (sync wave 1, before monitoring-stack at wave 2), so Grafana starts with credentials already present. No secret material lives in git.
 
 ### Observability
 

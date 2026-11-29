@@ -235,7 +235,9 @@ eks:
 # External Secrets Operator (replaces the SealedSecret templates when enabled).
 externalSecrets:
   enabled: false
-  # ClusterSecretStore name (template below).
+  # ClusterSecretStore this stack's ExternalSecrets reference by name. The
+  # store itself lives outside the chart: deploy/eks/secret-store/ (synced as
+  # its own ArgoCD Application before monitoring-stack).
   storeName: aws-secrets-manager
   # Region of the AWS Secrets Manager secrets (Pod Identity supplies creds).
   awsRegion: ap-south-1
@@ -245,7 +247,3 @@ externalSecrets:
   mongodb:
     remoteKey: chatapp/mongodb
     database: chatApp
-  grafana:
-    # Admin credentials for the kube-prometheus-stack Grafana (monitoring ns).
-    remoteKey: chatapp/grafana
-    namespace: monitoring
