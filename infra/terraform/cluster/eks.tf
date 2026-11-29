@@ -38,8 +38,12 @@ module "eks" {
   source  = "terraform-aws-modules/eks/aws"
   version = "~> 21.0"
 
-  name               = var.cluster_name
-  kubernetes_version = "1.37" # newest EKS version under STANDARD support (verified via AWS docs)
+  name = var.cluster_name
+  # Second-newest version under STANDARD support (newest is 1.37): one minor
+  # behind the bleeding edge so add-on/compat issues surface upstream first.
+  # Verified against https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html
+  # (standard support: 1.37, 1.36, 1.35, 1.34).
+  kubernetes_version = "1.36"
 
   vpc_id                   = module.vpc.vpc_id
   subnet_ids               = module.vpc.private_subnets

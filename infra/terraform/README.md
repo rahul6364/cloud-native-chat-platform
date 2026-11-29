@@ -27,7 +27,7 @@ Pinned after checking the Terraform Registry, AWS docs and Helm chart indexes
 | `terraform-aws-modules/vpc/aws` | 6.9.0 | `~> 6.0` | `registry.terraform.io/v1/modules/terraform-aws-modules/vpc/aws` |
 | `terraform-aws-modules/eks/aws` | 21.30.2 | `~> 21.0` | `registry.terraform.io/v1/modules/terraform-aws-modules/eks/aws` |
 | `terraform-aws-modules/eks-pod-identity/aws` | 2.11.0 | `~> 2.0` | `registry.terraform.io/v1/modules/terraform-aws-modules/eks-pod-identity/aws` |
-| Kubernetes (EKS STANDARD support) | **1.37** | `kubernetes_version` | `docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html` |
+| Kubernetes (EKS STANDARD support, pinned one minor behind the newest 1.37) | **1.36** | `kubernetes_version` | `docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html` |
 | `aws-load-balancer-controller` chart | 3.7.0 | pinned | `aws.github.io/eks-charts/index.yaml` |
 | `argo-cd` chart | 10.20.0 | pinned | `argoproj.github.io/argo-helm/index.yaml` |
 | `argocd-apps` chart | 2.0.10 | pinned | `argoproj.github.io/argo-helm/index.yaml` |
