@@ -231,7 +231,9 @@ jobs:
     name: ECR push skipped (AWS_ROLE_ARN unset)
     runs-on: ubuntu-latest
     needs: [eks_ecr_push, update_eks_helm_eks]
-    if: ${{ always() && github.ref == 'refs/heads/eks' && vars.AWS_ROLE_ARN == '' }}
+    # vars.AWS_ROLE_ARN is null while unset: == '' alone never matches, so the
+    # job must test truthiness instead.
+    if: ${{ always() && github.ref == 'refs/heads/eks' && !vars.AWS_ROLE_ARN }}
     permissions:
       contents: read
     steps:
@@ -252,7 +254,9 @@ jobs:
     name: EKS - Push to ECR, scan, SBOM, sign
     runs-on: ubuntu-latest
     needs: [docker_meta, docker_build]
-    if: ${{ github.ref == 'refs/heads/eks' && vars.AWS_ROLE_ARN != '' }}
+    # vars.AWS_ROLE_ARN is null while unset: == '' alone never matches, so the
+    # guard must test truthiness instead (same fix as the notice job below).
+    if: ${{ github.ref == 'refs/heads/eks' && vars.AWS_ROLE_ARN }}
     permissions:
       contents: read
       id-token: write      # OIDC for AWS and keyless cosign signing
@@ -280,9 +284,21 @@ jobs:
           path: /tmp/images
 
       - name: Load images
+        id: load-images
         run: |
           docker load -i /tmp/images/backend-image.tar
           docker load -i /tmp/images/frontend-image.tar
+
+      # Fail fast with a clear message if the expected tags were not loaded,
+      # instead of letting Trivy/SBOM fail later with "No such image".
+      - name: Verify loaded images
+        env:
+          SHORT_SHA: ${{ needs.docker_meta.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          for ref in "$IMAGE_NAMESPACE/$BACKEND_IMAGE:$SHORT_SHA" "$IMAGE_NAMESPACE/$FRONTEND_IMAGE:$SHORT_SHA"; do
+            docker image inspect "$ref" > /dev/null || { echo "ERROR: expected image $ref was not loaded - docker load failed or the artifact carries different tags" >&2; exit 1; }
+          done
 
       - name: Scan backend (fail on CRITICAL)
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8  # v0.36.0
@@ -325,7 +341,9 @@ jobs:
           category: trivy-eks-frontend
 
       - name: Generate backend SBOM (CycloneDX)
-        if: always()  # publish the SBOM even if the CRITICAL gate or SARIF steps fail
+        # --format cyclonedx only emits an SBOM and skips vuln scanning; that is
+        # fine because the CRITICAL gate is the separate "Scan backend (fail on CRITICAL)" step above.
+        if: ${{ !cancelled() && steps.load-images.outcome == 'success' }}  # not always(): skip when the images were never loaded
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8  # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
@@ -333,7 +351,9 @@ jobs:
           output: sbom-backend.json
 
       - name: Generate frontend SBOM (CycloneDX)
-        if: always()  # publish the SBOM even if the CRITICAL gate or SARIF steps fail
+        # --format cyclonedx only emits an SBOM and skips vuln scanning; that is
+        # fine because the CRITICAL gate is the separate "Scan frontend (fail on CRITICAL)" step above.
+        if: ${{ !cancelled() && steps.load-images.outcome == 'success' }}  # not always(): skip when the images were never loaded
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8  # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.FRONTEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
@@ -345,12 +365,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: sboms-${{ needs.docker_meta.outputs.short_sha }}
+          if-no-files-found: warn  # keep the upload tolerant when a gate failure skipped SBOM generation
           path: |
             sbom-backend.json
             sbom-frontend.json
 
       - name: Tag and push images (SHA tags only, never latest)
         id: push
+        env:
+          # Neither variable is defined elsewhere in this job; without these
+          # bindings `set -u` would abort the loop before any push.
+          SHORT_SHA: ${{ needs.docker_meta.outputs.short_sha }}
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
           set -euo pipefail
           for app in backend frontend; do
@@ -387,7 +413,7 @@ jobs:
     name: Update EKS Helm Images (eks branch)
     runs-on: ubuntu-latest
     needs: [docker_meta, eks_ecr_push]
-    if: ${{ github.ref == 'refs/heads/eks' && vars.AWS_ROLE_ARN != '' && needs.eks_ecr_push.result == 'success' }}
+    if: ${{ github.ref == 'refs/heads/eks' && vars.AWS_ROLE_ARN && needs.eks_ecr_push.result == 'success' }}
     permissions:
       contents: write
     steps:
