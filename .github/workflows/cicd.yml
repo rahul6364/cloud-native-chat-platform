@@ -362,7 +362,8 @@ jobs:
               # again. Reuse the existing image (its digest comes from the
               # manifest) so cosign can still sign it below.
               echo "image $ecr_repo:$SHORT_SHA already exists in ECR - reusing it"
-              digest_ref=$(docker manifest inspect -v "$ecr_repo:$SHORT_SHA" | python3 -c "import sys,json; print(json.load(sys.stdin)['Descriptor']['digest'])")
+              digest=$(docker manifest inspect -v "$ecr_repo:$SHORT_SHA" | python3 -c "import sys,json; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d['Descriptor']['digest'])")
+              digest_ref="$ecr_repo@$digest"
             else
               docker push "$ecr_repo:$SHORT_SHA"
               digest_ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ecr_repo:$SHORT_SHA" | grep "^$ecr_repo@sha256:" | head -1)
