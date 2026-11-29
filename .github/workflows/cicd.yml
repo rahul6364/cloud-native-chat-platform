@@ -17,7 +17,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded pull-request runs; a push-driven ECR push or
+  # values bump must never be cancelled mid-flight.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Docker Hub image namespace (your Docker Hub username or org)
@@ -259,7 +261,7 @@ jobs:
       registry: ${{ steps.login-ecr.outputs.registry }}
     steps:
       - name: Checkout
-        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3  # v6.0.0
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3  # v6.0.0
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708  # v5.1.1
@@ -323,6 +325,7 @@ jobs:
           category: trivy-eks-frontend
 
       - name: Generate backend SBOM (CycloneDX)
+        if: always()  # publish the SBOM even if the CRITICAL gate or SARIF steps fail
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8  # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.BACKEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
@@ -330,6 +333,7 @@ jobs:
           output: sbom-backend.json
 
       - name: Generate frontend SBOM (CycloneDX)
+        if: always()  # publish the SBOM even if the CRITICAL gate or SARIF steps fail
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8  # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAMESPACE }}/${{ env.FRONTEND_IMAGE }}:${{ needs.docker_meta.outputs.short_sha }}
@@ -337,6 +341,7 @@ jobs:
           output: sbom-frontend.json
 
       - name: Upload SBOMs as build artifacts
+        if: always()  # the artifact is most useful precisely when a later step failed
         uses: actions/upload-artifact@v4
         with:
           name: sboms-${{ needs.docker_meta.outputs.short_sha }}
@@ -352,9 +357,18 @@ jobs:
             local_tag="$IMAGE_NAMESPACE/full-stack-chatapp-$app:$SHORT_SHA"
             ecr_repo="$ECR_REGISTRY/chatapp-$app"
             docker tag "$local_tag" "$ecr_repo:$SHORT_SHA"
-            docker push "$ecr_repo:$SHORT_SHA"
-            digest=$(docker push "$ecr_repo:$SHORT_SHA" 2>&1 | grep -o 'sha256:[a-f0-9]*' | tail -1)
-            echo "digest_$app=$ecr_repo@$digest" >> "$GITHUB_OUTPUT"
+            if docker manifest inspect "$ecr_repo:$SHORT_SHA" > /dev/null 2>&1; then
+              # ECR tags are IMMUTABLE: a re-run of the same commit cannot push
+              # again. Reuse the existing image (its digest comes from the
+              # manifest) so cosign can still sign it below.
+              echo "image $ecr_repo:$SHORT_SHA already exists in ECR - reusing it"
+              digest_ref=$(docker manifest inspect -v "$ecr_repo:$SHORT_SHA" | python3 -c "import sys,json; print(json.load(sys.stdin)['Descriptor']['digest'])")
+            else
+              docker push "$ecr_repo:$SHORT_SHA"
+              digest_ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ecr_repo:$SHORT_SHA" | grep "^$ecr_repo@sha256:" | head -1)
+            fi
+            test -n "$digest_ref" || { echo "could not resolve digest for $ecr_repo:$SHORT_SHA" >&2; exit 1; }
+            echo "digest_$app=$digest_ref" >> "$GITHUB_OUTPUT"
           done
 
       - name: Install cosign
@@ -377,7 +391,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout eks
-        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3  # v6.0.0
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3  # v6.0.0
         with:
           ref: eks
           fetch-depth: 0
@@ -401,4 +415,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add helm/chat-app/values-eks.yaml
           git commit -m "chore(eks): update image tags [skip ci]"
+          # Rebase on top of any concurrent push (e.g. a docs or code commit)
+          # so the bump does not get rejected non-fast-forward.
+          git pull --rebase origin eks
           git push origin eks

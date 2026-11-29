@@ -31,7 +31,7 @@ jobs:
         working-directory: infra/terraform/${{ matrix.stack }}
     steps:
       - name: Checkout
-        uses: actions/checkout@1af3b93b6815bc954bd300feb67ff0d1eeb3  # v6.0.0
+        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3  # v6.0.0
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd  # v3.1.2
