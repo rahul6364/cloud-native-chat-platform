@@ -33,3 +33,15 @@ spec:
       kind: Rollout
       jsonPointers:
         - /spec/replicas
+    # The Argo Rollouts controller injects and continuously rewrites these
+    # Ingress annotations during a canary (verified against
+    # docs/features/traffic-management/alb.md): the weighted-forwarding action
+    # for the stable service (rootService omitted -> defaults to stableService
+    # "backend") and its bookkeeping marker. ArgoCD must ignore them or every
+    # traffic-weight change shows as OutOfSync.
+    - group: networking.k8s.io
+      kind: Ingress
+      name: chat-app
+      jqPathExpressions:
+        - .metadata.annotations."alb.ingress.kubernetes.io/actions.backend"
+        - .metadata.annotations."rollouts.argoproj.io/managed-alb-actions"
