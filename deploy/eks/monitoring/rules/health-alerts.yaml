@@ -10,11 +10,13 @@ spec:
     - name: chatapp-health-alerts
       rules:
         # p95 latency of backend requests above 1 second for 10 minutes.
+        # Health/metrics probes excluded (anchored matcher - health probes are
+        # logged as route="/health/" with a trailing slash).
         - alert: BackendHighLatencyP95
           expr: |
             histogram_quantile(
               0.95,
-              sum by (le) (rate(chatapp_http_request_duration_seconds_bucket{namespace="chat-app",pod=~"backend-.*"}[10m]))
+              sum by (le) (rate(chatapp_http_request_duration_seconds_bucket{namespace="chat-app",pod=~"backend-.*",route!~"/health.*|/metrics.*"}[10m]))
             ) > 1
           for: 10m
           labels:

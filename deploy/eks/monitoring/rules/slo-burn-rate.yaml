@@ -16,24 +16,24 @@ spec:
         # fast burn 14.4x (5m + 1h), slow burn 6x (30m + 6h).
         - record: chatapp:slo_errors:ratio_rate1m
           expr: |
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[1m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health.*|/metrics.*"}[1m]))
             /
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[1m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health.*|/metrics.*"}[1m]))
         - record: chatapp:slo_errors:ratio_rate5m
           expr: |
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[5m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health.*|/metrics.*"}[5m]))
             /
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[5m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health.*|/metrics.*"}[5m]))
         - record: chatapp:slo_errors:ratio_rate30m
           expr: |
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[30m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health.*|/metrics.*"}[30m]))
             /
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[30m]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health.*|/metrics.*"}[30m]))
         - record: chatapp:slo_errors:ratio_rate6h
           expr: |
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health|/metrics"}[6h]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",status_code=~"5..",route!~"/health.*|/metrics.*"}[6h]))
             /
-            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health|/metrics"}[6h]))
+            sum(rate(chatapp_http_requests_total{namespace="chat-app",pod=~"backend-.*",route!~"/health.*|/metrics.*"}[6h]))
         - record: chatapp:slo_errors:burn_rate1m
           expr: chatapp:slo_errors:ratio_rate1m / 0.005
         - record: chatapp:slo_errors:burn_rate5m
